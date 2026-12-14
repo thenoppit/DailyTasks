@@ -1,0 +1,10 @@
+# Build artifacts
+.build/
+*.app
+
+# Data (per-user, machine-local)
+tasks.json
+
+# macOS junk
+.DS_Store
+._*
