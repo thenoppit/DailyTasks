@@ -10,6 +10,8 @@ into a red **Missed** section. Tap the **×** on a task when you've done it.
 ![Swift](https://img.shields.io/badge/Swift-5.9%2B-orange)
 ![Platform](https://img.shields.io/badge/macOS-13%2B-black?logo=apple)
 
+![DailyTasks](image.png)
+
 ## Features
 
 - ☑️ icon in the top-right menu bar — click to open the popover
