@@ -1,21 +1,26 @@
 #!/bin/bash
-# Builds DailyTasks.app from src/DailyTasks.swift into this folder.
+# Builds DailyTasks.app from src/*.swift into this folder.
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SRC="src/DailyTasks.swift"
+SOURCES=(src/DailyTasks.swift src/Theme.swift)
 BIN=".build/DailyTasks"
 APP="DailyTasks.app"
 
 mkdir -p .build
 
 echo "Compiling..."
-swiftc -parse-as-library -O "$SRC" -o "$BIN" -framework AppKit -framework SwiftUI
+swiftc -parse-as-library -O "${SOURCES[@]}" -o "$BIN" -framework AppKit -framework SwiftUI
 
 echo "Assembling $APP..."
 rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/PixelFont"
 cp "$BIN" "$APP/Contents/MacOS/DailyTasks"
+
+# Bundled pixel font (Pixelify Sans, SIL OFL 1.1 — see Fonts/OFL.txt).
+# Registered at launch via ATSApplicationFontsPath; the app falls back to
+# system fonts if the files are missing, so this can never break the build.
+cp Fonts/PixelifySans-400.ttf Fonts/PixelifySans-700.ttf "$APP/Contents/Resources/PixelFont/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -28,7 +33,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleVersion</key><string>1.0</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSUIElement</key><true/>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>ATSApplicationFontsPath</key><string>PixelFont</string>
 </dict>
 </plist>
 PLIST

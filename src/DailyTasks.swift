@@ -1,6 +1,12 @@
 import SwiftUI
 import AppKit
 
+//  DailyTasks — daily to-do list in the macOS menu bar.
+//  Restyled with the shared "Stardew × Mole" tokens from Theme.swift (the
+//  same file as SymbolMenuBar's, so the two apps stay visual siblings).
+//  This app's own accent is SOFT SKY BLUE (Symbol Salad is amber, Timber is
+//  leafy green). Data model, tasks.json format and all behaviour unchanged.
+
 struct Task: Codable, Identifiable {
     var id: String
     var text: String
@@ -102,20 +108,33 @@ final class TaskStore: ObservableObject {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     var statusItem: NSStatusItem!
     var popover: NSPopover!
+    var iconAnimator: IconAnimator!
     let store = TaskStore()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let btn = statusItem.button {
-            btn.image = nil
-            btn.title = "✅"  // emoji color always renders in the menu bar
+            // Pixel checkbox — template image, auto-tinted, crisp at 1x/2x.
+            // Rests on the final (ticked) frame of the tick animation.
+            btn.image = PixelIcon.menuIcon(PixelIcon.checkTick.last!)
+            btn.title = ""
             btn.action = #selector(togglePopover)
             btn.target = self
             btn.sendAction(on: .leftMouseUp)
         }
+
+        // The tick draws itself in only while the panel is open, then holds.
+        // Idle = no timer, no redraws.
+        iconAnimator = IconAnimator(
+            button: statusItem.button,
+            frames: PixelIcon.checkTick.map { PixelIcon.menuIcon($0) },
+            interval: 0.16,
+            holdLast: true
+        )
+        iconAnimator?.applyResting()
 
         popover = NSPopover()
         popover.behavior = .transient
@@ -123,15 +142,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = NSHostingController(rootView: view)
         popover.contentViewController = controller
         popover.contentSize = NSSize(width: 360, height: 460)
+        popover.delegate = self
     }
 
     @objc func togglePopover() {
         if popover.isShown {
             popover.performClose(nil)
+            iconAnimator?.applyResting()
         } else if let btn = statusItem.button {
             popover.show(relativeTo: btn.bounds, of: btn, preferredEdge: .minY)
             NSApp.activate(ignoringOtherApps: true)
+            iconAnimator?.start()
         }
+    }
+
+    // Outside clicks close a transient popover without touching
+    // togglePopover(); this is the reliable place to park the icon.
+    func popoverDidClose(_ notification: Notification) {
+        iconAnimator?.applyResting()
     }
 }
 
@@ -139,6 +167,17 @@ struct ContentView: View {
     @ObservedObject var store: TaskStore
     @State private var text = ""
     @State private var refreshCounter = 0
+    @State private var addHovered = false
+    // @FocusState, not @State: .focused() takes a FocusState<Bool>.Binding,
+    // and a plain @State Bool only gives a Binding<Bool>.
+    @FocusState private var inputFocused: Bool
+
+    // One publisher for the view's whole life. The old raw
+    // Timer.scheduledTimer in onAppear was never invalidated and was
+    // re-created on every popover open — a slow leak in an app that runs
+    // all day. autoconnect() cancels the subscription when the view goes
+    // away, so reopening the panel can no longer stack timers.
+    private let tickTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var openTasks: [Task] { store.tasks.filter { !store.isMissed($0) } }
     var missedTasks: [Task] { store.tasks.filter { store.isMissed($0) } }
@@ -149,51 +188,75 @@ struct ContentView: View {
 
             HStack(spacing: 8) {
                 TextField("Add a task…", text: $text)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(.plain)
+                    .font(Theme.body(13, .medium))
+                    .foregroundStyle(Theme.cream)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+                    .background(RoundedRectangle(cornerRadius: Theme.radiusCard).fill(Theme.surface))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Theme.radiusCard)
+                            .strokeBorder(inputFocused ? Theme.sky : Theme.stroke.opacity(0.6),
+                                          lineWidth: inputFocused ? 1.5 : 1)
+                    )
+                    .focused($inputFocused)
                     .onSubmit { addTask() }
 
                 Button(action: addTask) {
                     Text("Add")
-                        .font(.system(size: 13, weight: .bold))
-                        .foregroundColor(.white)
+                        .font(Theme.display(13, .bold))
+                        .foregroundColor(Theme.bgBottom)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
+                        .background(
+                            RoundedRectangle(cornerRadius: Theme.radiusCard)
+                                .fill(Theme.sky.opacity(addHovered ? 1.0 : 0.88))
+                        )
+                        .scaleEffect(addHovered ? 1.03 : 1.0)
                 }
-                .background(Color(red: 0.42, green: 0.26, blue: 0.85))
-                .clipShape(RoundedRectangle(cornerRadius: 9))
+                .buttonStyle(.plain)
+                .onHover { addHovered = $0 }
+                .animation(.easeOut(duration: 0.12), value: addHovered)
             }
 
             Divider()
+                .overlay(Theme.cream.opacity(0.10))
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 6) {
-                        Circle().fill(Color(red: 0.13, green: 0.75, blue: 0.72)).frame(width: 8, height: 8)
+                        Circle().fill(Theme.sky).frame(width: 8, height: 8)
                         Text("OPEN — DUE BY MIDNIGHT (\(openTasks.count))")
-                            .font(.caption2.weight(.bold))
-                            .foregroundColor(.secondary)
+                            .font(Theme.body(10, .heavy))
+                            .tracking(0.6)
+                            // creamFaint read as barely-there at 10pt heavy;
+                            // creamDim keeps the quiet tone but legible.
+                            .foregroundColor(Theme.creamDim)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                     if openTasks.isEmpty {
-                        Text("Nothing open. Add a task above.").font(.caption).foregroundColor(.secondary)
+                        Text("Nothing open. Add a task above.")
+                            .font(Theme.body(12))
+                            .foregroundColor(Theme.creamFaint)
                     } else {
                         ForEach(openTasks) { task in
-                            taskRow(task, missed: false)
+                            TaskRow(task: task, missed: false, onRemove: { store.remove(task) })
                         }
                     }
 
                     if !missedTasks.isEmpty {
                         HStack(spacing: 6) {
-                            Circle().fill(Color(red: 0.96, green: 0.27, blue: 0.27)).frame(width: 8, height: 8)
+                            Circle().fill(Theme.berry).frame(width: 8, height: 8)
                             Text("MISSED (\(missedTasks.count))")
-                                .font(.caption2.weight(.bold))
-                                .foregroundColor(.red)
+                                .font(Theme.body(10, .heavy))
+                                .tracking(0.6)
+                                .foregroundColor(Theme.berry)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
                         ForEach(missedTasks) { task in
-                            taskRow(task, missed: true)
+                            TaskRow(task: task, missed: true, onRemove: { store.remove(task) })
                         }
                     }
 
@@ -204,73 +267,44 @@ struct ContentView: View {
 
             HStack {
                 Text("Everything is due by midnight — tap × when done")
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
+                    .font(Theme.body(11))
+                    .foregroundColor(Theme.creamDim)
                 Spacer()
             }
             .padding(.bottom, 12)
         }
         .padding(.horizontal, 14)
         .frame(width: 360, height: 460)
-        .background(
-            LinearGradient(
-                gradient: Gradient(colors: [Color(red: 0.055, green: 0.07, blue: 0.13),
-                                             Color(red: 0.10, green: 0.09, blue: 0.20)]),
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
-        )
-        .onAppear {
-            Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { _ in
-                store.tick()
-                refreshCounter += 1
-            }
+        .background(Theme.panelGradient)
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusPanel))
+        .onReceive(tickTimer) { _ in
+            store.tick()
+            refreshCounter += 1
         }
         .refreshTick(refreshCounter)
         .environment(\.colorScheme, .dark)
     }
 
-        var header: some View {
+    var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text("My Day")
-                    .font(.system(size: 19, weight: .bold))
-                    .foregroundColor(Color(red: 0.85, green: 0.78, blue: 1.0))
+                    .font(Theme.display(20, .bold))
+                    .foregroundColor(Theme.cream)
                 Spacer()
                 Text("\(openTasks.count) left")
-                    .font(.caption.weight(.bold))
+                    .font(Theme.display(11, .bold))
                     .padding(.horizontal, 9)
                     .padding(.vertical, 3)
-                    .background(Color(red: 0.42, green: 0.26, blue: 0.85))
-                    .foregroundColor(.white)
+                    .background(Capsule().fill(Theme.sky.opacity(0.18)))
+                    .foregroundColor(Theme.sky)
                     .clipShape(Capsule())
             }
             Text(dateString())
-                .font(.caption)
-                .foregroundColor(.secondary)
+                .font(Theme.body(11, .medium))
+                .foregroundColor(Theme.creamFaint)
         }
         .padding(.top, 14)
-    }
-
-    func taskRow(_ task: Task, missed: Bool) -> some View {
-        HStack(spacing: 10) {
-            Text(task.text)
-                .font(.body)
-                .foregroundColor(missed ? .red : .primary)
-                .lineLimit(2)
-            Spacer()
-            Button(action: { store.remove(task) }) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Remove task")
-        }
-        .padding(10)
-        .background(missed ? Color(red: 0.35, green: 0.12, blue: 0.14) : Color(NSColor.controlBackgroundColor))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(missed ? Color.red.opacity(0.55) : Color.clear, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
     private func addTask() {
@@ -282,6 +316,47 @@ struct ContentView: View {
         let f = DateFormatter()
         f.dateFormat = "EEEE, MMMM d"
         return f.string(from: Date())
+    }
+}
+
+// MARK: - Task row
+
+struct TaskRow: View {
+    let task: Task
+    let missed: Bool
+    let onRemove: () -> Void
+
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(task.text)
+                .font(Theme.body(13, .medium))
+                .foregroundColor(missed ? Theme.berry : Theme.cream)
+                .lineLimit(2)
+            Spacer()
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(Theme.symbol(12, .bold))
+                    .foregroundColor(hovered ? Theme.berry : Theme.creamFaint)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove task")
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.radiusCard)
+                .fill(missed ? Theme.berry.opacity(0.16)
+                             : (hovered ? Theme.surfaceHi : Theme.surface.opacity(0.8)))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.radiusCard)
+                .strokeBorder(missed ? Theme.berry.opacity(0.55)
+                                    : (hovered ? Theme.stroke.opacity(0.5) : Theme.stroke.opacity(0.3)),
+                              lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: Theme.radiusCard))
+        .onHover { hovered = $0 }
     }
 }
 
@@ -301,6 +376,10 @@ private extension View {
     }
 }
 
+#if !HARNESS
+//  The HARNESS compile condition (-D HARNESS) lets a headless render tool
+//  build these sources and snapshot ContentView for visual QA without
+//  launching the real menu-bar app. Normal builds are unaffected.
 @main
 struct DailyTasksApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
@@ -310,3 +389,4 @@ struct DailyTasksApp: App {
         Settings { EmptyView() }
     }
 }
+#endif
