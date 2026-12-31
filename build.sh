@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-SOURCES=(src/DailyTasks.swift src/Theme.swift)
+SOURCES=(src/DailyTasks.swift src/Theme.swift src/PixelArt.swift)
 BIN=".build/DailyTasks"
 APP="DailyTasks.app"
 
@@ -42,3 +42,11 @@ PLIST
 
 echo "Done: $APP"
 echo "Run it with: open $APP"
+
+# §Selftest: headless checks — tolerant decoders, hover-clamp geometry,
+# pixel-grid audits — plus previews/art.png for eyeball QA. Compiles the
+# same sources with -D SELFTEST; the app build itself is untouched.
+echo "Selftest..."
+swiftc -parse-as-library -O -D SELFTEST "${SOURCES[@]}" src/SelfTest.swift \
+    -o .build/DailyTasks-selftest -framework AppKit -framework SwiftUI
+.build/DailyTasks-selftest
